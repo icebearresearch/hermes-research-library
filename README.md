@@ -4,9 +4,8 @@ A Hermes Agent plugin for finding arXiv papers, organizing a local reading libra
 reading PDFs, saving AI summaries, answering questions, and comparing papers with
 PDF page citations.
 
-The working source is version 0.7.0 (unreleased). Multi-paper comparison is
-available when installing this source checkout with `install_local.py`.
-The published v0.6.1 release below does not include comparison tools.
+Version 0.7.0 adds multi-paper comparison with PDF page citations and Markdown
+tables. Install the release below to use all thirteen tools.
 
 ## Requirements
 
@@ -21,7 +20,7 @@ The published v0.6.1 release below does not include comparison tools.
 Install through Hermes so its package manager prepares the PDF dependency:
 
 ```sh
-hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.6.1 --enable
+hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.7.0 --enable
 ```
 
 Accept the dependency prompt. Restart Hermes and start a new chat. To select a
@@ -30,7 +29,7 @@ named profile, add `-p <profile-name>` after `hermes`.
 For an unattended installation, add `--yes-deps` to explicitly consent to the
 declared dependency. Hermes retains its normal security checks.
 
-Alternatively, extract `research-library-0.6.1.zip`, open the `research-library`
+Alternatively, extract `research-library-0.7.0.zip`, open the `research-library`
 directory, and use the Python interpreter from **the environment that runs Hermes**:
 
 ```sh
@@ -132,14 +131,15 @@ copied from its cited pages. Put `[[p:3]]` immediately after a claim in cell tex
 to render a clickable citation to page 3. Every marker requires matching evidence
 in the same cell; raw arXiv links in cell text are rejected. The exporter renders
 these links itself. Revise a comparison by calling the exporter again rather than
-patching its output with a general file tool. Leave both text and evidence empty for unsupported
-cells; these display as "Insufficient evidence in the reviewed PDF text."
+patching its output with a general file tool. Leave both text and evidence empty
+for unsupported cells; these display as "Insufficient evidence in the reviewed
+PDF text."
 
 The exporter rejects changed sources, invalid pages, and quotes absent from their
-cited page (whitespace and end-of-line word hyphenation may differ). It does not verify that a quote
-supports every claim, guarantee a complete literature review, or interpret
-figures. Review the evidence before relying on a comparison. Missing retrieved
-evidence does not prove that a paper omits a topic.
+cited page (whitespace and end-of-line word hyphenation may differ). It does not
+verify that a quote supports every claim, guarantee a complete literature review,
+or interpret figures. Review the evidence before relying on a comparison.
+Missing retrieved evidence does not prove that a paper omits a topic.
 
 Exports include a Markdown table, clickable versioned PDF page links, evidence
 excerpts, source fingerprints, and extraction limitations. Text is escaped to
