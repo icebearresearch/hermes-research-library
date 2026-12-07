@@ -1,0 +1,18 @@
+name: research-library
+manifest_version: 1
+version: 0.6.0
+description: Ask questions with PDF page citations, read arXiv papers, save summaries and export Markdown.
+author: icebearresearch
+hooks: []
+provides_tools:
+  - research_search
+  - research_save
+  - research_list
+  - research_set_status
+  - research_update_tags
+  - research_export_markdown
+  - research_prepare_summary
+  - research_save_summary
+  - research_read_pdf
+  - research_ask_paper
+  - research_read_pdf_page
