@@ -21,113 +21,110 @@ def main():
     unscoped = subprocess.run([sys.executable, str(source / "install_local.py")],
                              env=unscoped_env, capture_output=True, text=True)
     assert unscoped.returncode != 0 and "Specify --home or set HERMES_HOME" in unscoped.stderr
-    folder = os.environ.pop("RESEARCH_LIBRARY_SMOKE_CHILD_HOME", None)
-    if folder is None:
-        # Hermes can load native modules from a profile-owned PM environment.
-        # Let the worker exit before deleting that environment on Windows.
-        with tempfile.TemporaryDirectory(prefix="research-library-smoke-") as folder:
-            child_env = dict(os.environ, RESEARCH_LIBRARY_SMOKE_CHILD_HOME=folder)
-            subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]],
-                           env=child_env, check=True)
-        return
-    os.environ["HERMES_HOME"] = folder
-    os.environ.pop("HERMES_SAFE_MODE", None)
-    for _ in range(2):
-        subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder], check=True)
-    database = Path(folder) / "plugin-data" / "research-library" / "library.sqlite3"
-    database.parent.mkdir(parents=True)
-    legacy = {"arxiv_id": "hep-th/9901001", "title": "Legacy saved paper", "authors": [], "summary": "A study of theoretical physics."}
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute("CREATE TABLE papers (id TEXT PRIMARY KEY, metadata TEXT NOT NULL, note TEXT NOT NULL, saved_at TEXT NOT NULL)")
-        db.execute("INSERT INTO papers VALUES (?, ?, ?, ?)", ("hep-th/9901001", json.dumps(legacy), "Legacy note", "2026-12-01"))
-    installed_readme = Path(folder) / "plugins" / "research-library" / "README.md"
-    installed_readme.write_text("Previous plugin documentation", encoding="utf-8")
-    refused = subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder], capture_output=True)
-    assert refused.returncode != 0, "Changed plugin must require --upgrade"
-    subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder, "--upgrade"], check=True)
-    backups = list((Path(folder) / "plugin-backups" / "research-library").iterdir())
-    assert len(backups) == 1
-    assert (backups[0] / "README.md").read_text() == "Previous plugin documentation"
-    with closing(sqlite3.connect(backups[0] / "library.sqlite3")) as db:
-        assert db.execute("SELECT note FROM papers").fetchone()[0] == "Legacy note"
-    from hermes_cli.plugins import PluginManager
-    from tools.registry import registry
-    manager = PluginManager()
-    manager.discover_and_load()
-    expected = {"research_search", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page"}
-    assert expected <= set(registry.get_all_tool_names()), "Plugin failed discovery"
+    from hermes_constants import get_default_hermes_root
+    profiles = get_default_hermes_root() / "profiles"
+    profiles.mkdir(parents=True, exist_ok=True)
+    # Keep PM environments outside the disposable profile: their native modules
+    # may be shared with the interpreter running this test on Windows.
+    with tempfile.TemporaryDirectory(prefix="research-library-smoke-", dir=profiles) as folder:
+        os.environ["HERMES_HOME"] = folder
+        os.environ.pop("HERMES_SAFE_MODE", None)
+        for _ in range(2):
+            subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder], check=True)
+        database = Path(folder) / "plugin-data" / "research-library" / "library.sqlite3"
+        database.parent.mkdir(parents=True)
+        legacy = {"arxiv_id": "hep-th/9901001", "title": "Legacy saved paper", "authors": [], "summary": "A study of theoretical physics."}
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE papers (id TEXT PRIMARY KEY, metadata TEXT NOT NULL, note TEXT NOT NULL, saved_at TEXT NOT NULL)")
+            db.execute("INSERT INTO papers VALUES (?, ?, ?, ?)", ("hep-th/9901001", json.dumps(legacy), "Legacy note", "2026-12-01"))
+        installed_readme = Path(folder) / "plugins" / "research-library" / "README.md"
+        installed_readme.write_text("Previous plugin documentation", encoding="utf-8")
+        refused = subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder], capture_output=True)
+        assert refused.returncode != 0, "Changed plugin must require --upgrade"
+        subprocess.run([sys.executable, str(source / "install_local.py"), "--home", folder, "--upgrade"], check=True)
+        backups = list((Path(folder) / "plugin-backups" / "research-library").iterdir())
+        assert len(backups) == 1
+        assert (backups[0] / "README.md").read_text() == "Previous plugin documentation"
+        with closing(sqlite3.connect(backups[0] / "library.sqlite3")) as db:
+            assert db.execute("SELECT note FROM papers").fetchone()[0] == "Legacy note"
+        from hermes_cli.plugins import PluginManager
+        from tools.registry import registry
+        manager = PluginManager()
+        manager.discover_and_load()
+        expected = {"research_search", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page"}
+        assert expected <= set(registry.get_all_tool_names()), "Plugin failed discovery"
 
-    def call(name, arguments):
-        result = json.loads(registry.dispatch(name, arguments))
-        assert "error" not in result, result
-        return result
+        def call(name, arguments):
+            result = json.loads(registry.dispatch(name, arguments))
+            assert "error" not in result, result
+            return result
 
-    old = call("research_list", {"status": "unread"})
-    assert old["total"] == 1 and old["papers"][0]["note"] == "Legacy note"
-    changed = call("research_set_status", {"arxiv_id": "hep-th/9901001", "status": "reading"})
-    assert changed["paper"]["status"] == "reading"
-    assert call("research_list", {"status": "unread"})["total"] == 0
-    assert call("research_list", {"status": "reading"})["total"] == 1
-    tagged = call("research_update_tags", {"arxiv_id": "hep-th/9901001", "tags": ["Café memory", "AI agents"]})
-    assert tagged["tags"] == ["AI agents", "Café memory"]
-    assert call("research_list", {"tag": "café memory", "status": "reading"})["total"] == 1
-    prepared = call("research_prepare_summary", {"arxiv_id": "hep-th/9901001"})
-    assert prepared["abstract"] == legacy["summary"] and prepared["saved_summary"] is None
-    summary = call("research_save_summary", {"arxiv_id": "hep-th/9901001", "summary": "A study of theoretical physics.", "source_hash": prepared["source_hash"]})
-    listed = call("research_list", {"query": "physics"})
-    assert listed["total"] == 1 and listed["papers"][0]["saved_summary"] == summary["saved_summary"]
-    wrong_source = json.loads(registry.dispatch("research_save_summary", {"arxiv_id": "hep-th/9901001", "summary": "invalid", "source_hash": "0" * 64}))
-    assert wrong_source.get("success") is False, wrong_source
-    export = call("research_export_markdown", {"tag": "AI agents", "include_abstracts": False})
-    assert export["count"] == 1
-    content = Path(export["path"]).read_text(encoding="utf-8")
-    assert "Legacy note" in content and "Café memory" in content and "Reading" in content
-    assert "A study of theoretical physics" in content and "AI, based on abstract" in content
-    invalid = json.loads(registry.dispatch("research_search", {"query": "x", "limit": -1}))
-    assert invalid.get("success") is False, invalid
-    from test_pdf import sample_pdf
-    from pdf_reader import extract_pdf, make_source
-    data = sample_pdf()
-    pdf_source = make_source("hep-th/9901001", data, extract_pdf(data))
-    pdf_path = database.parent / "fixture.pdf"
-    pdf_path.write_bytes(data)
-    pdf_source["pdf_path"] = str(pdf_path)
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute("INSERT INTO pdf_sources VALUES (?, ?)", ("hep-th/9901001", json.dumps(pdf_source)))
-    prepared = call("research_prepare_summary", {"arxiv_id": "hep-th/9901001", "source_type": "arxiv_pdf"})
-    save_args = {"arxiv_id": "hep-th/9901001", "summary": "Full-text summary, pages 1-8.", "source_hash": prepared["source_hash"], "source_type": "arxiv_pdf", "read_id": prepared["read_id"]}
-    assert json.loads(registry.dispatch("research_save_summary", save_args)).get("success") is False
-    for index in prepared["remaining_chunks"]:
-        chunk = call("research_read_pdf", {"arxiv_id": "hep-th/9901001", "read_id": prepared["read_id"], "chunk_index": index})
-    assert chunk["can_save_full_text_summary"]
-    call("research_save_summary", save_args)
-    assert call("research_list", {})["papers"][0]["saved_summary"]["source_type"] == "arxiv_pdf"
-    export = call("research_export_markdown", {"include_abstracts": False})
-    assert "full PDF text" in Path(export["path"]).read_text(encoding="utf-8")
-    before_qa = call("research_list", {})
-    evidence = call("research_ask_paper", {"arxiv_id": "hep-th/9901001", "question": "What are the memory results?", "search_query": "memory accuracy"})
-    assert evidence["matches_found"] and evidence["passages"][0]["page"] >= 1
-    page_number = evidence["passages"][0]["page"]
-    page = call("research_read_pdf_page", {"arxiv_id": "hep-th/9901001", "page": page_number})
-    assert page["page_url"] == f"https://arxiv.org/pdf/hep-th/9901001#page={page_number}"
-    assert "memory accuracy" in page["text"] and page["page_text_complete"]
-    empty = call("research_ask_paper", {"arxiv_id": "hep-th/9901001", "question": "Electricity kilowatt consumption?"})
-    assert empty["passages"] == [] and not empty["matches_found"]
-    assert call("research_list", {}) == before_qa
-    print("PASS: backup, legacy data, eleven tools, PDF reading, Q&A evidence/page citations, provenance and Markdown export")
-    if args.live:
-        search = call("research_search", {"query": 'ti:"Attention Is All You Need"', "limit": 3})
-        assert search["papers"], search
-        paper = search["papers"][0]
-        saved = call("research_save", {"arxiv_id": paper["arxiv_id"], "note": "Live smoke test"})
-        duplicate = call("research_save", {"arxiv_id": paper["arxiv_id"]})
-        listed = call("research_list", {})
-        assert saved["saved"] and duplicate["already_saved"] and listed["total"] == 2
-        assert listed["papers"][0]["note"] == "Live smoke test"
-        assert saved["status"] == "unread"
-        call("research_set_status", {"arxiv_id": paper["arxiv_id"], "status": "read"})
-        assert call("research_list", {"status": "read"})["total"] == 1
-        print("PASS: live arXiv search -> save -> duplicate -> list:", paper["title"])
+        old = call("research_list", {"status": "unread"})
+        assert old["total"] == 1 and old["papers"][0]["note"] == "Legacy note"
+        changed = call("research_set_status", {"arxiv_id": "hep-th/9901001", "status": "reading"})
+        assert changed["paper"]["status"] == "reading"
+        assert call("research_list", {"status": "unread"})["total"] == 0
+        assert call("research_list", {"status": "reading"})["total"] == 1
+        tagged = call("research_update_tags", {"arxiv_id": "hep-th/9901001", "tags": ["CafÃ© memory", "AI agents"]})
+        assert tagged["tags"] == ["AI agents", "CafÃ© memory"]
+        assert call("research_list", {"tag": "cafÃ© memory", "status": "reading"})["total"] == 1
+        prepared = call("research_prepare_summary", {"arxiv_id": "hep-th/9901001"})
+        assert prepared["abstract"] == legacy["summary"] and prepared["saved_summary"] is None
+        summary = call("research_save_summary", {"arxiv_id": "hep-th/9901001", "summary": "A study of theoretical physics.", "source_hash": prepared["source_hash"]})
+        listed = call("research_list", {"query": "physics"})
+        assert listed["total"] == 1 and listed["papers"][0]["saved_summary"] == summary["saved_summary"]
+        wrong_source = json.loads(registry.dispatch("research_save_summary", {"arxiv_id": "hep-th/9901001", "summary": "invalid", "source_hash": "0" * 64}))
+        assert wrong_source.get("success") is False, wrong_source
+        export = call("research_export_markdown", {"tag": "AI agents", "include_abstracts": False})
+        assert export["count"] == 1
+        content = Path(export["path"]).read_text(encoding="utf-8")
+        assert "Legacy note" in content and "CafÃ© memory" in content and "Reading" in content
+        assert "A study of theoretical physics" in content and "AI, based on abstract" in content
+        invalid = json.loads(registry.dispatch("research_search", {"query": "x", "limit": -1}))
+        assert invalid.get("success") is False, invalid
+        from test_pdf import sample_pdf
+        from pdf_reader import extract_pdf, make_source
+        data = sample_pdf()
+        pdf_source = make_source("hep-th/9901001", data, extract_pdf(data))
+        pdf_path = database.parent / "fixture.pdf"
+        pdf_path.write_bytes(data)
+        pdf_source["pdf_path"] = str(pdf_path)
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("INSERT INTO pdf_sources VALUES (?, ?)", ("hep-th/9901001", json.dumps(pdf_source)))
+        prepared = call("research_prepare_summary", {"arxiv_id": "hep-th/9901001", "source_type": "arxiv_pdf"})
+        save_args = {"arxiv_id": "hep-th/9901001", "summary": "Full-text summary, pages 1-8.", "source_hash": prepared["source_hash"], "source_type": "arxiv_pdf", "read_id": prepared["read_id"]}
+        assert json.loads(registry.dispatch("research_save_summary", save_args)).get("success") is False
+        for index in prepared["remaining_chunks"]:
+            chunk = call("research_read_pdf", {"arxiv_id": "hep-th/9901001", "read_id": prepared["read_id"], "chunk_index": index})
+        assert chunk["can_save_full_text_summary"]
+        call("research_save_summary", save_args)
+        assert call("research_list", {})["papers"][0]["saved_summary"]["source_type"] == "arxiv_pdf"
+        export = call("research_export_markdown", {"include_abstracts": False})
+        assert "full PDF text" in Path(export["path"]).read_text(encoding="utf-8")
+        before_qa = call("research_list", {})
+        evidence = call("research_ask_paper", {"arxiv_id": "hep-th/9901001", "question": "What are the memory results?", "search_query": "memory accuracy"})
+        assert evidence["matches_found"] and evidence["passages"][0]["page"] >= 1
+        page_number = evidence["passages"][0]["page"]
+        page = call("research_read_pdf_page", {"arxiv_id": "hep-th/9901001", "page": page_number})
+        assert page["page_url"] == f"https://arxiv.org/pdf/hep-th/9901001#page={page_number}"
+        assert "memory accuracy" in page["text"] and page["page_text_complete"]
+        empty = call("research_ask_paper", {"arxiv_id": "hep-th/9901001", "question": "Electricity kilowatt consumption?"})
+        assert empty["passages"] == [] and not empty["matches_found"]
+        assert call("research_list", {}) == before_qa
+        print("PASS: backup, legacy data, eleven tools, PDF reading, Q&A evidence/page citations, provenance and Markdown export")
+        if args.live:
+            search = call("research_search", {"query": 'ti:"Attention Is All You Need"', "limit": 3})
+            assert search["papers"], search
+            paper = search["papers"][0]
+            saved = call("research_save", {"arxiv_id": paper["arxiv_id"], "note": "Live smoke test"})
+            duplicate = call("research_save", {"arxiv_id": paper["arxiv_id"]})
+            listed = call("research_list", {})
+            assert saved["saved"] and duplicate["already_saved"] and listed["total"] == 2
+            assert listed["papers"][0]["note"] == "Live smoke test"
+            assert saved["status"] == "unread"
+            call("research_set_status", {"arxiv_id": paper["arxiv_id"], "status": "read"})
+            assert call("research_list", {"status": "read"})["total"] == 1
+            print("PASS: live arXiv search -> save -> duplicate -> list:", paper["title"])
 
 
 if __name__ == "__main__":
