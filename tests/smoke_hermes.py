@@ -51,7 +51,7 @@ def main():
         from tools.registry import registry
         manager = PluginManager()
         manager.discover_and_load()
-        expected = {"research_search", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page"}
+        expected = {"research_search", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page", "research_compare_papers", "research_export_comparison"}
         assert expected <= set(registry.get_all_tool_names()), "Plugin failed discovery"
 
         def call(name, arguments):
@@ -125,6 +125,42 @@ def main():
             call("research_set_status", {"arxiv_id": paper["arxiv_id"], "status": "read"})
             assert call("research_list", {"status": "read"})["total"] == 1
             print("PASS: live arXiv search -> save -> duplicate -> list:", paper["title"])
+
+        # Synthetic second paper keeps the comparison smoke test deterministic.
+        second_id = "2301.00001v2"
+        second_paper = {**legacy, "arxiv_id": second_id, "title": "Comparison fixture"}
+        second_source = make_source(second_id, data, extract_pdf(data))
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("INSERT INTO papers VALUES (?, ?, ?, ?)",
+                       ("2301.00001", json.dumps(second_paper), "Keep note", "2026-12-07"))
+            db.execute("INSERT INTO pdf_sources VALUES (?, ?)", ("2301.00001", json.dumps(second_source)))
+        before_comparison = call("research_list", {})
+        compared = call("research_compare_papers", {
+            "arxiv_ids": ["hep-th/9901001", second_id],
+            "criteria": [{"label": "Evaluation", "search_query": "memory accuracy"}],
+        })
+        cells = []
+        for paper in compared["papers"]:
+            passage = paper["criteria"][0]["passages"][0]
+            page = call("research_read_pdf_page", {"arxiv_id": paper["arxiv_id"], "page": passage["page"]})
+            cells.append({"arxiv_id": paper["arxiv_id"], "text": f"Reports memory accuracy in the test fixture. [[p:{page['page']}]]",
+                          "evidence": [{"page": page["page"], "quote": page["text"][:100]}]})
+        exported = call("research_export_comparison", {
+            "comparison_id": compared["comparison_id"], "rows": [{"criterion": "Evaluation", "cells": cells}],
+        })
+        content = Path(exported["path"]).read_text(encoding="utf-8")
+        assert content == exported["markdown"] and exported["unsupported_cells"] == 0
+        assert "| Criterion |" in content and "## Evidence excerpts" in content
+        assert "[[p:" not in content
+        for cell in cells:
+            assert f"https://arxiv.org/pdf/{cell['arxiv_id']}#page=" in content
+        cells[0]["evidence"][0]["quote"] = "This invented quotation must be rejected by the exporter."
+        rejected = json.loads(registry.dispatch("research_export_comparison", {
+            "comparison_id": compared["comparison_id"], "rows": [{"criterion": "Evaluation", "cells": cells}],
+        }))
+        assert rejected.get("success") is False, rejected
+        assert call("research_list", {}) == before_comparison
+        print("PASS: thirteen registered tools; multi-paper evidence -> page reads -> cited Markdown; fabricated quote rejected")
 
 
 if __name__ == "__main__":

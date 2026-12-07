@@ -136,7 +136,7 @@ def fetch_papers(parameters):
     global _last_request
     request = Request(
         "https://export.arxiv.org/api/query?" + urlencode(parameters),
-        headers={"User-Agent": "HermesResearchLibrary/0.6.1", "Accept": "application/atom+xml"},
+        headers={"User-Agent": "HermesResearchLibrary/0.7.0", "Accept": "application/atom+xml"},
     )
     with _network_lock:
         time.sleep(max(0, 3 - (time.monotonic() - _last_request)))
@@ -167,6 +167,7 @@ class Library:
         db.execute("CREATE TABLE IF NOT EXISTS pdf_readings (read_id TEXT PRIMARY KEY, paper_id TEXT NOT NULL REFERENCES papers(id), source_hash TEXT NOT NULL, served TEXT NOT NULL, created_at REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS api_state (id INTEGER PRIMARY KEY, finished_at REAL NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS comparisons (comparison_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at REAL NOT NULL)")
         return db
 
     def cached_fetch(self, parameters):
@@ -293,6 +294,20 @@ class Library:
             db.execute("INSERT OR IGNORE INTO pdf_sources VALUES (?, ?)", (base_id, json.dumps(source, ensure_ascii=False)))
             source = json.loads(db.execute("SELECT payload FROM pdf_sources WHERE paper_id = ?", (base_id,)).fetchone()[0])
         return source
+
+    def compare_papers(self, arxiv_ids, criteria=None):
+        if __package__:
+            from .comparison import prepare
+        else:
+            from comparison import prepare
+        return prepare(self, arxiv_ids, criteria)
+
+    def export_comparison(self, comparison_id, rows, title="Paper comparison"):
+        if __package__:
+            from .comparison import export
+        else:
+            from comparison import export
+        return export(self, comparison_id, rows, title)
 
     def ask_paper(self, arxiv_id, question, search_query=None, limit=4):
         if __package__:

@@ -1,7 +1,12 @@
 # Research Library
 
 A Hermes Agent plugin for finding arXiv papers, organizing a local reading library,
-reading PDFs, saving AI summaries, and answering questions with PDF page citations.
+reading PDFs, saving AI summaries, answering questions, and comparing papers with
+PDF page citations.
+
+The working source is version 0.7.0 (unreleased). Multi-paper comparison is
+available when installing this source checkout with `install_local.py`.
+The published v0.6.1 release below does not include comparison tools.
 
 ## Requirements
 
@@ -55,6 +60,7 @@ Ask Hermes in a new chat:
 - "Tag this paper with RAG and mark it as reading."
 - "Read the full PDF of MemGPT, summarize it with page references, and save the summary."
 - "What accuracy does MemGPT report for GPT-4? Answer with PDF page citations."
+- "Compare these three saved papers by method, evaluation data, results, and limitations. Cite PDF pages and export a Markdown table."
 - "Show my unread papers tagged RAG and export them to Markdown."
 
 Hermes resolves titles against the saved library. Scientific keywords in the
@@ -75,6 +81,8 @@ tool messages, export headings, and citation labels are in English.
 | `research_save_summary` | Store the model's summary with source version, fingerprint, and timestamp. |
 | `research_ask_paper` | Retrieve relevant PDF passages for evidence-based answers. |
 | `research_read_pdf_page` | Read a specific PDF page to verify evidence and surrounding context. |
+| `research_compare_papers` | Prepare PDF evidence for comparing 2–5 saved papers across up to six criteria. |
+| `research_export_comparison` | Export the model's comparison as a Markdown table with checked page/quote references. |
 | `research_export_markdown` | Export all matching papers, notes, tags, progress, and saved summaries. |
 
 Supported identifiers include arXiv IDs and arxiv.org abstract/PDF URLs. Re-saving a
@@ -103,11 +111,50 @@ not prove that a topic is absent: Hermes should try alternative terms or state
 that the retrieved evidence is insufficient. Q&A does not change summaries or
 reading progress; answers stay in the chat rather than being stored separately.
 
+## Compare papers
+
+Select 2–5 distinct saved papers. `research_compare_papers` uses their saved arXiv
+versions and retrieves one PDF passage per paper per criterion. Its defaults are
+research problem, method, data and evaluation, results, and limitations. Supply
+up to six custom `criteria` objects with `label` and `search_query` to focus the
+comparison; search keywords should use the papers' language.
+
+Hermes reads relevant pages with `research_read_pdf_page`, retries weak searches
+with `research_ask_paper`, and writes the comparison in your requested language.
+It should distinguish author claims from its own inferences and check datasets,
+splits, tasks, and evaluation protocols before comparing reported metrics.
+
+`research_export_comparison` accepts the returned `comparison_id` and `rows` in
+criterion order. Each row has `criterion` and `cells`; cells follow paper order
+and contain the exact `arxiv_id`, model-written `text`, and `evidence` objects
+with `page` and `quote`. Each supported cell needs 1–6 quotes of 20–800 characters
+copied from its cited pages. Put `[[p:3]]` immediately after a claim in cell text
+to render a clickable citation to page 3. Every marker requires matching evidence
+in the same cell; raw arXiv links in cell text are rejected. The exporter renders
+these links itself. Revise a comparison by calling the exporter again rather than
+patching its output with a general file tool. Leave both text and evidence empty for unsupported
+cells; these display as "Insufficient evidence in the reviewed PDF text."
+
+The exporter rejects changed sources, invalid pages, and quotes absent from their
+cited page (whitespace and end-of-line word hyphenation may differ). It does not verify that a quote
+supports every claim, guarantee a complete literature review, or interpret
+figures. Review the evidence before relying on a comparison. Missing retrieved
+evidence does not prove that a paper omits a topic.
+
+Exports include a Markdown table, clickable versioned PDF page links, evidence
+excerpts, source fingerprints, and extraction limitations. Text is escaped to
+preserve table structure. Repeated exports create separate files. Comparisons
+preserve individual paper notes, tags, progress, and saved summaries. Cached PDFs
+work offline; a missing PDF must download successfully before preparation can
+finish. Preparation records are removed after seven days when a new comparison
+is prepared; exported Markdown files remain available.
+
 ## Data and exports
 
 Data is stored under `<Hermes home>/plugin-data/research-library/`:
 
-- `library.sqlite3`: metadata, notes, tags, progress, summaries, and extracted text.
+- `library.sqlite3`: metadata, notes, tags, progress, summaries, extracted text,
+  and comparison preparation records.
 - `pdfs/`: downloaded PDFs named by their SHA-256 digest.
 - `exports/`: uniquely named UTF-8 Markdown snapshots; existing exports are not overwritten.
 
