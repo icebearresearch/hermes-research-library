@@ -6,34 +6,45 @@ reading PDFs, saving AI summaries, and answering questions with PDF page citatio
 ## Requirements
 
 - Python 3.11 or later, within the versions supported by your Hermes installation.
-- Hermes Agent with the plugin API; compatibility target: Hermes 0.17.0.
+- Hermes Agent 0.23.6 or later.
 - PyMuPDF for PDF reading and question answering.
 - A model configured in Hermes to generate summaries and answers. The plugin uses
   that model and requires no separate model API key or arXiv API key.
 
 ## Install
 
-Extract `research-library-0.6.0.zip` and open the `research-library` directory.
-Use the Python interpreter from **the environment that runs Hermes**:
+Install through Hermes so its package manager prepares the PDF dependency:
 
 ```sh
-python -m pip install -r requirements-pdf.txt
-python install_local.py
+hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.6.1 --enable
 ```
 
-The installer copies the plugin into the active Hermes profile and enables it.
-Restart Hermes and start a new chat. To choose a different profile directory:
+Accept the dependency prompt. Restart Hermes and start a new chat. To select a
+named profile, add `-p <profile-name>` after `hermes`.
+
+For an unattended installation, add `--yes-deps` to explicitly consent to the
+declared dependency. Hermes retains its normal security checks.
+
+Alternatively, extract `research-library-0.6.1.zip`, open the `research-library`
+directory, and use the Python interpreter from **the environment that runs Hermes**:
 
 ```sh
 python install_local.py --home /path/to/hermes-profile
 ```
+
+The ZIP installer copies the plugin to the specified profile and invokes the
+public `hermes plugins enable` command through that Python interpreter. Pass
+`--home` explicitly or set `HERMES_HOME`; the installer does not infer a profile
+from another account or a stored active-profile setting.
 
 On Windows, pass a quoted Windows path to `--home`. If Hermes is not importable,
 activate its Python environment or use its Python executable directly.
 
 Metadata, notes, tags, and abstract summaries work without PyMuPDF. PDF operations
 return an installation message if the dependency is missing. Dependencies are
-installed separately; the release archive contains no third-party packages.
+managed by Hermes from `python_dependencies` in the manifest; the release archive
+contains no third-party packages. `requirements-pdf.txt` is also provided for
+standalone library tests in a separate development environment.
 
 ## Use
 
@@ -111,7 +122,11 @@ summaries. Notes and summaries are escaped as plain text in Markdown exports.
 
 Only search terms and paper identifiers are sent to arXiv. Tool results, including
 notes and extracted PDF text, are passed to your configured Hermes model. The
-plugin does not configure accounts, send messages, or run scheduled jobs.
+plugin does not configure accounts, read credential stores, send messages, collect
+telemetry, or run scheduled jobs. PDF extraction launches the installed Python
+interpreter with a fixed worker script and no shell. The ZIP installer launches
+the public Hermes CLI to enable the copied plugin; it also reads existing plugin
+files and library data when creating an upgrade backup.
 
 ## Limits
 
@@ -128,10 +143,17 @@ plugin does not configure accounts, send messages, or run scheduled jobs.
 
 ## Upgrade or remove
 
-Stop Hermes, then run the installer from the new release:
+Stop Hermes before upgrading. For a Git installation pinned with `--ref`, install
+the new release explicitly:
 
 ```sh
-python install_local.py --upgrade
+hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref <new-version> --force --enable
+```
+
+For a ZIP installation, run the installer from the new release:
+
+```sh
+python install_local.py --home /path/to/hermes-profile --upgrade
 ```
 
 Changed installations require `--upgrade`. The installer backs up existing plugin

@@ -32,7 +32,7 @@ class ArxivRedirects(HTTPRedirectHandler):
 
 def download_pdf(identifier):
     request = Request("https://arxiv.org/pdf/" + identifier,
-                      headers={"User-Agent": "HermesResearchLibrary/0.6.0", "Accept": "application/pdf"})
+                      headers={"User-Agent": "HermesResearchLibrary/0.6.1", "Accept": "application/pdf"})
     started = time.monotonic()
     with build_opener(ArxivRedirects(identifier)).open(request, timeout=30) as response:
         data = bytearray()
@@ -119,7 +119,7 @@ if __name__ == "__main__":
     try:
         print(json.dumps(extract_document(sys.stdin.buffer.read(MAX_PDF_BYTES + 1)), ensure_ascii=False))
     except ImportError:
-        print(json.dumps({"error": "PDF support requires PyMuPDF. Install requirements-pdf.txt with the Hermes Python environment."}))
+        print(json.dumps({"error": "PDF support requires PyMuPDF. Run hermes plugins enable research-library to prepare its declared dependency, then restart Hermes."}))
         sys.exit(1)
     except Exception as exc:
         message = str(exc) if isinstance(exc, ValueError) else "Invalid or unreadable PDF; no full-text source was saved."

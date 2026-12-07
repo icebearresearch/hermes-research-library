@@ -136,7 +136,7 @@ def fetch_papers(parameters):
     global _last_request
     request = Request(
         "https://export.arxiv.org/api/query?" + urlencode(parameters),
-        headers={"User-Agent": "HermesResearchLibrary/0.6.0", "Accept": "application/atom+xml"},
+        headers={"User-Agent": "HermesResearchLibrary/0.6.1", "Accept": "application/atom+xml"},
     )
     with _network_lock:
         time.sleep(max(0, 3 - (time.monotonic() - _last_request)))
