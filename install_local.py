@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timezone
 
 
-PLUGIN_FILES = ("__init__.py", "library.py", "pdf_reader.py", "pdf_qa.py", "comparison.py", "requirements-pdf.txt", "plugin.yaml", "README.md")
+PLUGIN_FILES = ("__init__.py", "library.py", "library_search.py", "pdf_reader.py", "pdf_qa.py", "comparison.py", "requirements-pdf.txt", "plugin.yaml", "README.md")
 
 
 def main():

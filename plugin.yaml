@@ -1,14 +1,15 @@
 name: research-library
 manifest_version: 1
-version: 0.7.0
+version: 0.8.0
 requires_hermes: ">=0.23.6"
 python_dependencies:
   - "PyMuPDF>=1.24.3,<3"
-description: Compare arXiv papers with PDF page citations, ask questions, save summaries and export Markdown.
+description: Search your saved research library with PDF page citations, compare papers, save summaries and export Markdown.
 author: icebearresearch
 hooks: []
 provides_tools:
   - research_search
+  - research_search_library
   - research_save
   - research_list
   - research_set_status

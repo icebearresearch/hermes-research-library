@@ -302,6 +302,13 @@ class Library:
             from comparison import prepare
         return prepare(self, arxiv_ids, criteria)
 
+    def search_saved(self, query, limit=10, offset=0, status=None, tag=None, scope="all", match="any"):
+        if __package__:
+            from .library_search import search
+        else:
+            from library_search import search
+        return search(self, query, limit, offset, status, tag, scope, match)
+
     def export_comparison(self, comparison_id, rows, title="Paper comparison"):
         if __package__:
             from .comparison import export

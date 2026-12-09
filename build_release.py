@@ -11,7 +11,7 @@ from install_local import PLUGIN_FILES
 
 RELEASE_FILES = (*PLUGIN_FILES, "install_local.py", "build_release.py", ".gitignore",
                  "tests/test_library.py", "tests/test_pdf.py", "tests/test_qa.py",
-                 "tests/test_release.py", "tests/test_comparison.py", "tests/smoke_hermes.py")
+                 "tests/test_release.py", "tests/test_comparison.py", "tests/test_library_search.py", "tests/smoke_hermes.py")
 
 
 def build(source, output):

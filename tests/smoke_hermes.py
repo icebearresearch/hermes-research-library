@@ -16,6 +16,11 @@ def main():
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
+    import hermes_cli
+    # Match the CLI bootstrap when an editable Hermes install gained new modules.
+    hermes_root = str(Path(hermes_cli.__file__).resolve().parents[1])
+    if hermes_root not in sys.path:
+        sys.path.insert(0, hermes_root)
     unscoped_env = dict(os.environ)
     unscoped_env.pop("HERMES_HOME", None)
     unscoped = subprocess.run([sys.executable, str(source / "install_local.py")],
@@ -51,7 +56,7 @@ def main():
         from tools.registry import registry
         manager = PluginManager()
         manager.discover_and_load()
-        expected = {"research_search", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page", "research_compare_papers", "research_export_comparison"}
+        expected = {"research_search", "research_search_library", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page", "research_compare_papers", "research_export_comparison"}
         assert expected <= set(registry.get_all_tool_names()), "Plugin failed discovery"
 
         def call(name, arguments):
@@ -111,7 +116,7 @@ def main():
         empty = call("research_ask_paper", {"arxiv_id": "hep-th/9901001", "question": "Electricity kilowatt consumption?"})
         assert empty["passages"] == [] and not empty["matches_found"]
         assert call("research_list", {}) == before_qa
-        print("PASS: backup, legacy data, eleven tools, PDF reading, Q&A evidence/page citations, provenance and Markdown export")
+        print("PASS: backup, legacy data, PDF reading, Q&A evidence/page citations, provenance and Markdown export")
         if args.live:
             search = call("research_search", {"query": 'ti:"Attention Is All You Need"', "limit": 3})
             assert search["papers"], search
@@ -135,6 +140,20 @@ def main():
                        ("2301.00001", json.dumps(second_paper), "Keep note", "2026-12-07"))
             db.execute("INSERT INTO pdf_sources VALUES (?, ?)", ("2301.00001", json.dumps(second_source)))
         before_comparison = call("research_list", {})
+        searched = call("research_search_library", {"query": "memory accuracy", "scope": "pdf", "match": "all", "limit": 20})
+        assert {hit["arxiv_id"] for hit in searched["results"]} == {"hep-th/9901001", second_id}
+        assert searched["coverage"]["pdfs_searched"] == 2
+        for hit in searched["results"]:
+            assert hit["page_url"] == f"https://arxiv.org/pdf/{hit['arxiv_id']}#page={hit['page']}"
+            verified = call("research_read_pdf_page", {"arxiv_id": hit["arxiv_id"], "page": hit["page"]})
+            assert hit["text"] == verified["text"][hit["start"]:hit["end"]]
+        notes = call("research_search_library", {"query": "legacy", "scope": "notes"})
+        assert notes["results"][0]["citation"] is None
+        filtered = call("research_search_library", {"query": "memory", "scope": "pdf", "tag": "AI agents", "status": "reading"})
+        assert filtered["coverage"]["papers_considered"] == 1
+        assert call("research_list", {}) == before_comparison
+        invalid_search = json.loads(registry.dispatch("research_search_library", {"query": "memory", "scope": "web"}))
+        assert invalid_search.get("success") is False
         compared = call("research_compare_papers", {
             "arxiv_ids": ["hep-th/9901001", second_id],
             "criteria": [{"label": "Evaluation", "search_query": "memory accuracy"}],
@@ -160,7 +179,7 @@ def main():
         }))
         assert rejected.get("success") is False, rejected
         assert call("research_list", {}) == before_comparison
-        print("PASS: thirteen registered tools; multi-paper evidence -> page reads -> cited Markdown; fabricated quote rejected")
+        print("PASS: fourteen registered tools; library-wide search and page verification; multi-paper cited Markdown; fabricated quote rejected")
 
 
 if __name__ == "__main__":

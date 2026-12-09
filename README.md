@@ -1,11 +1,12 @@
 # Research Library
 
 A Hermes Agent plugin for finding arXiv papers, organizing a local reading library,
-reading PDFs, saving AI summaries, answering questions, and comparing papers with
-PDF page citations.
+reading PDFs, saving AI summaries, searching across saved sources, answering
+questions, and comparing papers with PDF page citations.
 
-Version 0.7.0 adds multi-paper comparison with PDF page citations and Markdown
-tables. Install the release below to use all thirteen tools.
+Version 0.8.0 adds offline library-wide search with PDF page citations, source
+filters, and coverage reporting. Install the release below to use all fourteen
+tools.
 
 ## Requirements
 
@@ -15,12 +16,12 @@ tables. Install the release below to use all thirteen tools.
 - A model configured in Hermes to generate summaries and answers. The plugin uses
   that model and requires no separate model API key or arXiv API key.
 
-## Install
+## Install the published release
 
 Install through Hermes so its package manager prepares the PDF dependency:
 
 ```sh
-hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.7.0 --enable
+hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.8.0 --enable
 ```
 
 Accept the dependency prompt. Restart Hermes and start a new chat. To select a
@@ -29,7 +30,7 @@ named profile, add `-p <profile-name>` after `hermes`.
 For an unattended installation, add `--yes-deps` to explicitly consent to the
 declared dependency. Hermes retains its normal security checks.
 
-Alternatively, extract `research-library-0.7.0.zip`, open the `research-library`
+Alternatively, extract `research-library-0.8.0.zip`, open the `research-library`
 directory, and use the Python interpreter from **the environment that runs Hermes**:
 
 ```sh
@@ -61,6 +62,8 @@ Ask Hermes in a new chat:
 - "What accuracy does MemGPT report for GPT-4? Answer with PDF page citations."
 - "Compare these three saved papers by method, evaluation data, results, and limitations. Cite PDF pages and export a Markdown table."
 - "Show my unread papers tagged RAG and export them to Markdown."
+- "Search my saved library for memory retrieval benchmarks, including PDF text, and cite the pages."
+- "Find the notes and summaries where I mentioned evaluation limitations."
 
 Hermes resolves titles against the saved library. Scientific keywords in the
 paper's language work best for search. Answers can use the language you request;
@@ -71,6 +74,7 @@ tool messages, export headings, and citation labels are in English.
 | Tool | Purpose |
 | --- | --- |
 | `research_search` | Search arXiv metadata and abstracts, up to 10 results per call. |
+| `research_search_library` | Search saved metadata, notes, summaries, and cached PDF passages with page citations and coverage reporting. |
 | `research_save` | Save verified metadata and an optional note; new papers start unread. |
 | `research_list` | List saved papers; filter by text, reading status, and an exact tag. |
 | `research_set_status` | Set `unread`, `reading`, or `read`. |
@@ -88,6 +92,45 @@ Supported identifiers include arXiv IDs and arxiv.org abstract/PDF URLs. Re-savi
 paper preserves its first saved metadata version and existing note unless a new
 note is supplied. Tags match without case sensitivity and normalize whitespace
 and Unicode. Tag and status changes preserve notes and summaries.
+
+## Search your library
+
+`research_search_library` searches the local library rather than arXiv. It ranks
+source passages with BM25, using the same Unicode and line-hyphenation handling
+as paper Q&A. There is no embedding API, model call, network request, or separate
+index to rebuild. Updated notes and summaries are searchable on the next call.
+
+Use `scope: all` (default), `metadata`, `notes`, `summaries`, or `pdf`. Metadata
+includes titles, authors, and original abstracts. Combine a scope with an exact
+`tag` and a reading `status`. `match: any` ranks passages containing at least one
+meaningful query term; `match: all` requires every non-stopword query term in the
+same passage. Matching uses words, not literal substrings or semantic similarity.
+Scientific keywords in the source language work best; queries are not translated
+automatically.
+
+Results identify the paper, source type, matched terms, and original excerpt.
+PDF matches include the saved arXiv version, source fingerprint, one-based PDF
+page, and a clickable page link. Notes and saved AI summaries have no generated
+page citations: a page reference written inside them is not verified PDF evidence.
+Hermes should read the cited PDF pages before answering factual questions.
+
+Search only scans PDFs already downloaded and extracted by a PDF operation. The
+`coverage` object reports papers considered, PDFs searched, missing or skipped
+caches, and PDFs with low-text pages. Up to 20 unavailable PDF examples identify
+their reason; the counts include all affected papers. Version-mismatched or
+invalid caches are skipped. Non-PDF scopes do not claim PDF coverage. Prepare a
+selected missing PDF with `research_prepare_summary(source_type=arxiv_pdf)` and
+retry the search. A missing cache or no match must not be described as proof that
+the paper lacks a topic. Empty or poorly extracted pages may need manual review.
+
+Each call returns up to 20 passages of at most 1,800 characters. Long sources use
+overlapping excerpts, so adjacent hits can overlap and one paper can have several
+hits. `total_passages` counts matching excerpts, not distinct papers. Follow
+`next_offset` to paginate while the library is unchanged. If
+`pagination_limit_reached` is true, narrow the query or filters; offsets above
+1,000 are not accepted. Search scans cached text on demand, so large libraries
+take longer. It preserves notes, summaries, tags, reading status, and full-summary
+reading coverage.
 
 ## Summaries and question answering
 
