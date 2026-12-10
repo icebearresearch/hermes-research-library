@@ -5,14 +5,15 @@ from contextlib import closing
 import heapq
 import json
 import math
-import re
 
 if __package__:
-    from .library import bounded_integer, normalize_tag, paper_id, paper_tags, reading_status, text_value
+    from .library import bounded_integer, normalize_tag, saved_id, paper_tags, reading_status, text_value
     from .pdf_qa import PASSAGE_OVERLAP, PASSAGE_SIZE, pdf_pages, tokens
+    from .sources import is_local, source_url, page_reference, cached_source
 else:
-    from library import bounded_integer, normalize_tag, paper_id, paper_tags, reading_status, text_value
+    from library import bounded_integer, normalize_tag, saved_id, paper_tags, reading_status, text_value
     from pdf_qa import PASSAGE_OVERLAP, PASSAGE_SIZE, pdf_pages, tokens
+    from sources import is_local, source_url, page_reference, cached_source
 
 
 SCOPES = ("all", "metadata", "notes", "summaries", "pdf")
@@ -24,47 +25,11 @@ GUIDANCE = (
     "cite the supplied page links only for supported claims. Page numbers are one-based PDF "
     "positions, not printed page labels. Review coverage: this offline search never downloads "
     "PDFs. Use research_prepare_summary(source_type=arxiv_pdf) for selected uncached papers, "
-    "then search again. No match does NOT prove absence from the library or a paper. Try "
+    "then search again. Reimport a missing or changed local PDF from its original file. "
+    "Local links require access to the managed PDF and a viewer supporting #page=N. "
+    "No match does NOT prove absence from the library or a paper. Try "
     "scientific keywords in the source language; there is no semantic or cross-language search."
 )
-
-
-def _cached_source(payload, identifier):
-    if payload is None:
-        return None, "not_cached"
-    try:
-        source = json.loads(payload)
-        if not isinstance(source, dict):
-            return None, "invalid_cache"
-        if source.get("arxiv_id") != identifier:
-            return None, "version_mismatch"
-        if (not re.fullmatch(r"[a-f0-9]{64}", str(source.get("source_hash", "")))
-                or type(source.get("page_count")) is not int or not 1 <= source["page_count"] <= 200
-                or not isinstance(source.get("chunks"), list) or not source["chunks"]):
-            return None, "invalid_cache"
-        size = 0
-        seen_pages = set()
-        for chunk in source["chunks"]:
-            if not isinstance(chunk, list):
-                return None, "invalid_cache"
-            for part in chunk:
-                if (not isinstance(part, dict) or type(part.get("page")) is not int
-                        or not 1 <= part["page"] <= source["page_count"]
-                        or not isinstance(part.get("text"), str)):
-                    return None, "invalid_cache"
-                size += len(part["text"])
-                seen_pages.add(part["page"])
-        if size > 1000000:
-            return None, "invalid_cache"
-        if seen_pages != set(range(1, source["page_count"] + 1)):
-            return None, "invalid_cache"
-        low_text_pages = source.get("low_text_pages", [])
-        if (not isinstance(low_text_pages, list)
-                or any(type(page) is not int or page not in seen_pages for page in low_text_pages)):
-            return None, "invalid_cache"
-        return source, None
-    except (ValueError, TypeError):
-        return None, "invalid_cache"
 
 
 def _passages(text):
@@ -76,7 +41,7 @@ def _passages(text):
             break
 
 
-def _documents(db, scope, status, tag_key, coverage=None):
+def _documents(db, scope, status, tag_key, library, coverage=None):
     rows = db.execute("""
         SELECT p.id, p.metadata, p.note, COALESCE(r.status, 'unread'),
                s.body, s.source_arxiv_id, CASE WHEN ? THEN f.payload END
@@ -91,10 +56,16 @@ def _documents(db, scope, status, tag_key, coverage=None):
     """, (scope in ("all", "pdf"), status, status, tag_key, tag_key))
     for base_id, metadata, note, status_value, summary, summary_id, payload in rows:
         paper = json.loads(metadata)
-        identifier = paper_id(paper["arxiv_id"])
+        identifier = saved_id(paper["arxiv_id"])
         common = {"arxiv_id": identifier, "title": paper["title"], "status": status_value,
-                  "paper_url": "https://arxiv.org/abs/" + identifier, "_base_id": base_id}
-        source, reason = _cached_source(payload, identifier) if scope in ("all", "pdf") else (None, None)
+                  "paper_url": source_url(library.directory, identifier, pdf=False), "_base_id": base_id,
+                  "document_origin": "local_pdf" if is_local(identifier) else "arxiv"}
+        source, reason = cached_source(payload, identifier) if scope in ("all", "pdf") else (None, None)
+        if source is not None and is_local(identifier):
+            try:
+                source = library._local_source(source)
+            except (ValueError, OSError):
+                source, reason = None, "local_pdf_missing_or_changed"
         if coverage is not None:
             coverage["papers_considered"] += 1
             if scope in ("all", "pdf"):
@@ -121,11 +92,11 @@ def _documents(db, scope, status, tag_key, coverage=None):
                        "summary_source_arxiv_id": summary_id if field == "saved_summary" else None}
         if source is not None:
             for page, content in pdf_pages(source).items():
-                page_url = f"https://arxiv.org/pdf/{identifier}#page={page}"
+                canonical = {"source_url": source_url(library.directory, identifier)}
                 for start, excerpt in _passages(content):
                     yield {**common, "source_type": "pdf", "text": excerpt, "start": start,
-                           "end": start + len(excerpt), "page": page, "page_url": page_url,
-                           "citation": f"[p. {page}]({page_url})", "source_hash": source["source_hash"],
+                           "end": start + len(excerpt), "page": page, **page_reference(canonical, page),
+                           "source_hash": source["source_hash"],
                            "low_text": page in source.get("low_text_pages", []),
                            "limitations": source.get("limitations", "Text extraction only; no OCR or figure interpretation.")}
 
@@ -153,7 +124,7 @@ def search(library, query, limit=10, offset=0, status=None, tag=None, scope="all
         # Both passes share a snapshot. Scan one paper at a time instead of building
         # a persistent index or holding the full PDF corpus in memory.
         db.execute("BEGIN")
-        for passage in _documents(db, scope, status, tag_key, coverage):
+        for passage in _documents(db, scope, status, tag_key, library, coverage):
             words = tokens(passage["text"])
             present = terms.intersection(words)
             frequency.update(present)
@@ -165,7 +136,7 @@ def search(library, query, limit=10, offset=0, status=None, tag=None, scope="all
         weights = {term: math.log(1 + (documents - frequency[term] + 0.5) / (frequency[term] + 0.5)) for term in terms}
 
         def ranked():
-            for passage in _documents(db, scope, status, tag_key):
+            for passage in _documents(db, scope, status, tag_key, library):
                 counts = Counter(tokens(passage["text"]))
                 present = terms & counts.keys()
                 if not present or (match == "all" and present != terms):

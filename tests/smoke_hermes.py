@@ -6,9 +6,25 @@ import os
 from pathlib import Path
 import subprocess
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 import sys
 import tempfile
+
+
+@contextmanager
+def disposable_profile(profiles):
+    with tempfile.TemporaryDirectory(prefix="research-library-smoke-", dir=profiles) as folder:
+        try:
+            yield folder
+        finally:
+            path = Path(folder).resolve()
+            assert path.parent == profiles.resolve() and path.name.startswith("research-library-smoke-")
+            if (path / "config.yaml").exists():
+                # A running Hermes gateway can hold this profile's files open.
+                # Let Hermes release only this test profile before filesystem cleanup.
+                env = dict(os.environ, HERMES_HOME=str(profiles.parent), PYTHONUTF8="1")
+                subprocess.run([sys.executable, "-m", "hermes_cli.main", "profile", "delete", path.name, "--yes"],
+                               env=env, check=True)
 
 
 def main():
@@ -31,7 +47,7 @@ def main():
     profiles.mkdir(parents=True, exist_ok=True)
     # Keep PM environments outside the disposable profile: their native modules
     # may be shared with the interpreter running this test on Windows.
-    with tempfile.TemporaryDirectory(prefix="research-library-smoke-", dir=profiles) as folder:
+    with disposable_profile(profiles) as folder:
         os.environ["HERMES_HOME"] = folder
         os.environ.pop("HERMES_SAFE_MODE", None)
         for _ in range(2):
@@ -57,6 +73,7 @@ def main():
         manager = PluginManager()
         manager.discover_and_load()
         expected = {"research_search", "research_search_library", "research_save", "research_list", "research_set_status", "research_update_tags", "research_export_markdown", "research_prepare_summary", "research_save_summary", "research_read_pdf", "research_ask_paper", "research_read_pdf_page", "research_compare_papers", "research_export_comparison"}
+        expected.update({"research_import_pdf", "research_import_folder", "research_update_metadata"})
         assert expected <= set(registry.get_all_tool_names()), "Plugin failed discovery"
 
         def call(name, arguments):
@@ -179,7 +196,48 @@ def main():
         }))
         assert rejected.get("success") is False, rejected
         assert call("research_list", {}) == before_comparison
-        print("PASS: fourteen registered tools; library-wide search and page verification; multi-paper cited Markdown; fabricated quote rejected")
+        print("PASS: library-wide search and page verification; multi-paper cited Markdown; fabricated quote rejected")
+
+        originals = Path(folder) / "import-fixtures"
+        originals.mkdir()
+        local_file = originals / "Local paper.pdf"
+        local_bytes = sample_pdf(2)
+        local_file.write_bytes(local_bytes)
+        imported = call("research_import_pdf", {"path": str(local_file), "title": "Local fixture", "authors": ["Example Author"], "note": "Keep local note"})
+        identifier = imported["document_id"]
+        assert imported["imported"] and identifier.startswith("local:")
+        assert local_file.read_bytes() == local_bytes
+        (originals / "copy.PDF").write_bytes(local_bytes)
+        (originals / "invalid.pdf").write_bytes(b"not a PDF")
+        batch = call("research_import_folder", {"path": str(originals)})
+        assert batch["duplicate_count"] == 2 and batch["failed_count"] == 1
+        changed = call("research_update_metadata", {"document_id": identifier, "title": "Corrected local fixture", "authors": []})
+        assert changed["updated"] and changed["paper"]["authors"] == []
+        call("research_update_tags", {"arxiv_id": identifier, "tags": ["Local fixture"]})
+        call("research_set_status", {"arxiv_id": identifier, "status": "reading"})
+        hits = call("research_search_library", {"query": "memory accuracy", "scope": "pdf", "tag": "Local fixture"})
+        assert hits["results"] and all(hit["document_origin"] == "local_pdf" for hit in hits["results"])
+        evidence = call("research_ask_paper", {"arxiv_id": identifier, "question": "memory accuracy"})
+        page = call("research_read_pdf_page", {"arxiv_id": identifier, "page": evidence["passages"][0]["page"]})
+        assert page["source_type"] == "local_pdf" and "arxiv.org" not in page["citation"]
+        prepared = call("research_prepare_summary", {"arxiv_id": identifier})
+        for index in prepared["remaining_chunks"]:
+            call("research_read_pdf", {"arxiv_id": identifier, "read_id": prepared["read_id"], "chunk_index": index})
+        saved = call("research_save_summary", {"arxiv_id": identifier, "summary": "Synthetic local PDF summary.", "source_type": "local_pdf", "source_hash": prepared["source_hash"], "read_id": prepared["read_id"]})
+        assert saved["saved_summary"]["source_type"] == "local_pdf"
+        exported = call("research_export_markdown", {"tag": "Local fixture"})
+        content = Path(exported["path"]).read_text(encoding="utf-8")
+        assert "Local document" in content and "arxiv.org" not in content and "Synthetic local PDF summary" in content
+        selected = call("research_compare_papers", {"arxiv_ids": [identifier, second_id], "criteria": [{"label": "Results", "search_query": "memory accuracy"}]})
+        cells = []
+        for paper in selected["papers"]:
+            hit = paper["criteria"][0]["passages"][0]
+            cells.append({"arxiv_id": paper["arxiv_id"], "text": f"Reports synthetic results. [[p:{hit['page']}]]", "evidence": [{"page": hit["page"], "quote": hit["text"][:100]}]})
+        comparison = call("research_export_comparison", {"comparison_id": selected["comparison_id"], "rows": [{"criterion": "Results", "cells": cells}]})
+        assert "arxiv.org/pdf/local:" not in comparison["markdown"] and "[p. " in comparison["markdown"]
+        local_file.unlink()
+        assert call("research_read_pdf_page", {"arxiv_id": identifier, "page": 1})["text"]
+        print("PASS: seventeen registered tools; local file/folder imports, duplicates, metadata editing, PDF Q&A/search/summary, mixed comparison and local citations")
 
 
 if __name__ == "__main__":

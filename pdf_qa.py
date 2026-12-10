@@ -5,6 +5,11 @@ import math
 import re
 import unicodedata
 
+if __package__:
+    from .sources import page_reference
+else:
+    from sources import page_reference
+
 
 PASSAGE_SIZE = 1800
 PASSAGE_OVERLAP = 250
@@ -60,8 +65,7 @@ def find_passages(source, query, limit):
                for p in results):
             continue
         results.append({k: passage[k] for k in ("page", "start", "end", "text")})
-        results[-1].update({"citation": f"[p. {passage['page']}]({source['source_url']}#page={passage['page']})",
-                           "page_url": f"{source['source_url']}#page={passage['page']}",
+        results[-1].update({**page_reference(source, passage["page"]),
                            "matched_terms": sorted(terms & passage["counts"].keys())})
         if len(results) == limit:
             break

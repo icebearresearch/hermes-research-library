@@ -1,12 +1,11 @@
 # Research Library
 
-A Hermes Agent plugin for finding arXiv papers, organizing a local reading library,
-reading PDFs, saving AI summaries, searching across saved sources, answering
+A Hermes Agent plugin for finding arXiv papers, importing local PDFs, organizing a
+reading library, saving AI summaries, searching across saved sources, answering
 questions, and comparing papers with PDF page citations.
 
-Version 0.8.0 adds offline library-wide search with PDF page citations, source
-filters, and coverage reporting. Install the release below to use all fourteen
-tools.
+Version 0.8.1 adds local PDF and folder imports, duplicate detection,
+and editable titles/authors, bringing the tool count to seventeen.
 
 ## Requirements
 
@@ -21,7 +20,7 @@ tools.
 Install through Hermes so its package manager prepares the PDF dependency:
 
 ```sh
-hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.8.0 --enable
+hermes plugins install https://github.com/icebearresearch/hermes-research-library --ref v0.8.1 --enable
 ```
 
 Accept the dependency prompt. Restart Hermes and start a new chat. To select a
@@ -30,7 +29,7 @@ named profile, add `-p <profile-name>` after `hermes`.
 For an unattended installation, add `--yes-deps` to explicitly consent to the
 declared dependency. Hermes retains its normal security checks.
 
-Alternatively, extract `research-library-0.8.0.zip`, open the `research-library`
+Alternatively, extract `research-library-0.8.1.zip`, open the `research-library`
 directory, and use the Python interpreter from **the environment that runs Hermes**:
 
 ```sh
@@ -51,6 +50,15 @@ managed by Hermes from `python_dependencies` in the manifest; the release archiv
 contains no third-party packages. `requirements-pdf.txt` is also provided for
 standalone library tests in a separate development environment.
 
+To upgrade from a ZIP or source checkout, stop Hermes and use its Python interpreter:
+
+```sh
+python install_local.py --home /path/to/hermes-profile --upgrade
+```
+
+The installer backs up an existing changed installation and its library. Restart
+Hermes and start a new chat afterward.
+
 ## Use
 
 Ask Hermes in a new chat:
@@ -64,6 +72,9 @@ Ask Hermes in a new chat:
 - "Show my unread papers tagged RAG and export them to Markdown."
 - "Search my saved library for memory retrieval benchmarks, including PDF text, and cite the pages."
 - "Find the notes and summaries where I mentioned evaluation limitations."
+- "Import the PDF at /absolute/path/to/paper.pdf into my library."
+- "Import the PDFs directly inside /absolute/path/to/papers, and report any files that fail."
+- "Change this imported paper's title and authors, then summarize its PDF with page references."
 
 Hermes resolves titles against the saved library. Scientific keywords in the
 paper's language work best for search. Answers can use the language you request;
@@ -76,6 +87,9 @@ tool messages, export headings, and citation labels are in English.
 | `research_search` | Search arXiv metadata and abstracts, up to 10 results per call. |
 | `research_search_library` | Search saved metadata, notes, summaries, and cached PDF passages with page citations and coverage reporting. |
 | `research_save` | Save verified metadata and an optional note; new papers start unread. |
+| `research_import_pdf` | Copy one explicitly selected local PDF into the library, extract text, and detect exact-byte duplicates. |
+| `research_import_folder` | Import a paginated batch of direct PDF entries from a selected folder, reporting successes, duplicates, and failures. |
+| `research_update_metadata` | Edit the title and author list of an imported local PDF while preserving its content and reading data. |
 | `research_list` | List saved papers; filter by text, reading status, and an exact tag. |
 | `research_set_status` | Set `unread`, `reading`, or `read`. |
 | `research_update_tags` | Add, remove, or replace tags; up to 20 tags per paper. |
@@ -88,10 +102,60 @@ tool messages, export headings, and citation labels are in English.
 | `research_export_comparison` | Export the model's comparison as a Markdown table with checked page/quote references. |
 | `research_export_markdown` | Export all matching papers, notes, tags, progress, and saved summaries. |
 
-Supported identifiers include arXiv IDs and arxiv.org abstract/PDF URLs. Re-saving a
+Supported identifiers include arXiv IDs, arxiv.org abstract/PDF URLs, and the
+`local:<sha256>` IDs returned for imported PDFs. `research_save` remains arXiv-only;
+use the import tools for local files. Re-saving an arXiv
 paper preserves its first saved metadata version and existing note unless a new
 note is supplied. Tags match without case sensitivity and normalize whitespace
 and Unicode. Tag and status changes preserve notes and summaries.
+
+## Import local PDFs (v0.8.1)
+
+Give Hermes an absolute path on the machine running Hermes. The import tool copies
+the PDF into the profile's `plugin-data/research-library/pdfs/` directory and
+extracts its text. It does not change the original file or make network requests.
+The managed copy remains usable if the original is moved, renamed, or removed.
+
+You may supply `title`, `authors`, and `note` when importing one file. The default
+title is the filename without its extension; authors stay empty unless supplied.
+Embedded PDF metadata is not treated as verified bibliographic information.
+`research_update_metadata` can later correct title and authors for local documents;
+omitted fields are preserved and `authors: []` clears the author list. arXiv metadata
+cannot be edited through this tool.
+
+Identity is based on the SHA-256 of the PDF bytes, not its filename or title. Exact
+duplicates reuse an existing local document or cached arXiv paper and preserve its
+metadata, notes, tags, progress, and summary. Different PDF versions or differently
+encoded copies may have different IDs. There is no semantic duplicate detection.
+Reimporting the original bytes also restores a missing/changed managed local PDF
+or invalid extracted-text cache without replacing user metadata.
+
+Folder import is nonrecursive and sorts direct `.pdf` entries by filename, ignoring
+extension case. It defaults to five entries per call and allows at most ten. Follow
+`next_offset` while the folder is unchanged. Each file is independent: an invalid
+file is reported without undoing successful imports. Folders are limited to 1,000
+PDF entries and 10,000 total entries. Select a smaller folder if either limit is
+exceeded. Symlinks, junctions, network-share paths, URLs, and relative paths are not
+accepted.
+
+Imported documents work with tags, reading status, full-text search, Q&A, summaries,
+mixed local/arXiv comparisons, and Markdown export. For compatibility, existing
+tools still call their identifier fields `arxiv_id` or `arxiv_ids`; pass the exact
+`document_id` returned by import or list into those fields. Local records also
+contain `source_type: local_pdf` and never get invented arXiv URLs.
+
+Local citations point to the managed file and include `#page=N`, with one-based PDF
+page positions. Opening that page depends on the client/viewer; if it ignores the
+fragment, open the file and navigate to the reported page manually. Local links
+require access to the same files and are not public share links. Markdown exports
+can contain local paths and document content; review them before sharing. Moving
+the complete library rebuilds links in new results/exports; previously exported
+Markdown files are not rewritten.
+
+The existing extraction limits apply. Encrypted, invalid, oversized, or entirely
+scanned PDFs fail explicitly. PDFs with some unreadable pages can be searched and
+read, but those warnings prevent saving a purported full-text summary. There is
+no OCR or visual interpretation of figures.
 
 ## Search your library
 
@@ -109,12 +173,12 @@ Scientific keywords in the source language work best; queries are not translated
 automatically.
 
 Results identify the paper, source type, matched terms, and original excerpt.
-PDF matches include the saved arXiv version, source fingerprint, one-based PDF
-page, and a clickable page link. Notes and saved AI summaries have no generated
+PDF matches include the saved arXiv version or local document ID, source
+fingerprint, one-based PDF page, and a clickable page link. Notes and saved AI summaries have no generated
 page citations: a page reference written inside them is not verified PDF evidence.
 Hermes should read the cited PDF pages before answering factual questions.
 
-Search only scans PDFs already downloaded and extracted by a PDF operation. The
+Search only scans PDFs already downloaded or imported and extracted. The
 `coverage` object reports papers considered, PDFs searched, missing or skipped
 caches, and PDFs with low-text pages. Up to 20 unavailable PDF examples identify
 their reason; the counts include all affected papers. Version-mismatched or
@@ -135,10 +199,14 @@ reading coverage.
 ## Summaries and question answering
 
 For PDF summaries, Hermes calls `research_prepare_summary` with
-`source_type: arxiv_pdf`, reads every remaining chunk, then saves the summary with
+`source_type: arxiv_pdf` for arXiv papers or `local_pdf` for imported documents,
+reads every remaining chunk, then saves the summary with
 the returned `read_id` and `source_hash`. Incomplete readings or pages flagged as
 having insufficient text prevent saving a full-text summary. The previous summary
-is preserved on failure. For an abstract-only summary, use `arxiv_abstract`.
+is preserved on failure. For an abstract-only arXiv summary, use `arxiv_abstract`.
+Preparation defaults to `auto`: an arXiv abstract for arXiv papers, or the full PDF
+for a local document. Local imports do not have an arXiv abstract. When saving,
+pass the returned `source_type`, `read_id`, and `source_hash` unchanged.
 
 Each paper stores one summary, up to 15,000 characters. Saving a revised summary
 replaces it; identical retries preserve its timestamp. The `summary` field remains
@@ -198,10 +266,11 @@ Data is stored under `<Hermes home>/plugin-data/research-library/`:
 
 - `library.sqlite3`: metadata, notes, tags, progress, summaries, extracted text,
   and comparison preparation records.
-- `pdfs/`: downloaded PDFs named by their SHA-256 digest.
+- `pdfs/`: downloaded and imported PDFs named by their SHA-256 digest.
 - `exports/`: uniquely named UTF-8 Markdown snapshots; existing exports are not overwritten.
 
-Back up this directory while Hermes is stopped. PDF downloads use the saved arXiv
+Back up this complete directory, including `pdfs/`, while Hermes is stopped.
+PDF downloads use the saved arXiv
 version and are reused offline. Metadata requests are cached for one hour.
 Summary reading sessions are cleaned up after seven days when a new reading is
 prepared; saved PDF text and summaries remain available.
@@ -210,7 +279,8 @@ Exports include every matching paper without a pagination limit. Set
 `include_abstracts: false` to omit original abstracts while retaining saved AI
 summaries. Notes and summaries are escaped as plain text in Markdown exports.
 
-Only search terms and paper identifiers are sent to arXiv. Tool results, including
+Only arXiv search terms and arXiv identifiers are sent to arXiv. Local imports are
+not uploaded to arXiv. Tool results, including local document metadata, paths,
 notes and extracted PDF text, are passed to your configured Hermes model. The
 plugin does not configure accounts, read credential stores, send messages, collect
 telemetry, or run scheduled jobs. PDF extraction launches the installed Python
@@ -220,7 +290,8 @@ files and library data when creating an upgrade backup.
 
 ## Limits
 
-- arXiv only; no arbitrary URLs or local PDF paths.
+- Online discovery/downloads are arXiv-only. Local PDF import is supported; arbitrary
+  PDF URLs, network shares, and password-protected PDFs are not.
 - PDF text extraction only: no OCR or visual interpretation of figures.
   Tables, formulas, and reading order may be imperfect even when text is present.
 - Per PDF: 25 MiB, 200 pages, and 1,000,000 extracted characters. Extraction runs

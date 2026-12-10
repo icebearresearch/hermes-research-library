@@ -1,16 +1,19 @@
 name: research-library
 manifest_version: 1
-version: 0.8.0
+version: 0.8.1
 requires_hermes: ">=0.23.6"
 python_dependencies:
   - "PyMuPDF>=1.24.3,<3"
-description: Search your saved research library with PDF page citations, compare papers, save summaries and export Markdown.
+description: Import local PDFs, search your research library with page citations, compare papers, save summaries and export Markdown.
 author: icebearresearch
 hooks: []
 provides_tools:
   - research_search
   - research_search_library
   - research_save
+  - research_import_pdf
+  - research_import_folder
+  - research_update_metadata
   - research_list
   - research_set_status
   - research_update_tags

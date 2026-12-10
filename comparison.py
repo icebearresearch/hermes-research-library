@@ -8,10 +8,12 @@ import time
 from uuid import uuid4
 
 if __package__:
-    from .library import paper_id, text_value, markdown_text
+    from .library import saved_id, storage_id, text_value, markdown_text
+    from .sources import is_local, markdown_link, page_reference
     from .pdf_qa import find_passages, pdf_pages, tokens
 else:
-    from library import paper_id, text_value, markdown_text
+    from library import saved_id, storage_id, text_value, markdown_text
+    from sources import is_local, markdown_link, page_reference
     from pdf_qa import find_passages, pdf_pages, tokens
 
 
@@ -47,7 +49,7 @@ GUIDANCE = (
 def prepare(library, arxiv_ids, criteria=None):
     if not isinstance(arxiv_ids, list) or not 2 <= len(arxiv_ids) <= 5:
         raise ValueError("Select 2 to 5 distinct saved papers.")
-    identifiers = [re.sub(r"v\d+$", "", paper_id(value)) for value in arxiv_ids]
+    identifiers = [storage_id(value) for value in arxiv_ids]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError("Select distinct papers; versions of one arXiv paper count as one paper.")
     if criteria is None:
@@ -111,8 +113,9 @@ def quote_matches(quote, page_text):
 
 
 def cited_cell(text, citations):
-    if re.search(r"https?://(?:www\.)?arxiv\.org/(?:pdf|abs)/", text):
-        raise ValueError("Use [[p:N]] citation markers in cell text instead of arXiv links; supply evidence for each page.")
+    if (re.search(r"https?://(?:www\.)?arxiv\.org/(?:pdf|abs)/", text)
+            or re.search(r"file://|#page=", text, re.IGNORECASE)):
+        raise ValueError("Use [[p:N]] citation markers in cell text instead of raw citation links; supply evidence for each page.")
     markers = list(re.finditer(r"\[\[p:(\d+)\]\]", text))
     if "[[p:" in re.sub(r"\[\[p:\d+\]\]", "", text):
         raise ValueError("Citation markers must use [[p:N]], where N is a PDF page number.")
@@ -139,12 +142,15 @@ def export(library, comparison_id, rows, title="Paper comparison"):
         snapshot = json.loads(record[0])
         sources = {}
         for paper in snapshot["papers"]:
-            base_id = re.sub(r"v\d+$", "", paper["arxiv_id"])
+            base_id = storage_id(paper["arxiv_id"])
             cached = db.execute("SELECT payload FROM pdf_sources WHERE paper_id = ?", (base_id,)).fetchone()
             metadata = db.execute("SELECT metadata FROM papers WHERE id = ?", (base_id,)).fetchone()
             if not cached or not metadata:
                 raise ValueError("Comparison source is missing. Prepare the comparison again.")
             source = json.loads(cached[0])
+            if is_local(base_id):
+                source = library._local_source(source)
+                paper["source_url"] = source["source_url"]
             if (source["source_hash"] != paper["source_hash"] or
                     source["arxiv_id"] != paper["arxiv_id"] or
                     json.loads(metadata[0])["arxiv_id"] != paper["arxiv_id"]):
@@ -172,7 +178,7 @@ def export(library, comparison_id, rows, title="Paper comparison"):
         for paper, cell in zip(papers, cells):
             if not isinstance(cell, dict) or set(cell) != {"arxiv_id", "text", "evidence"}:
                 raise ValueError("Each cell requires only arxiv_id, text and evidence.")
-            identifier = paper_id(cell["arxiv_id"])
+            identifier = saved_id(cell["arxiv_id"])
             if identifier != paper["arxiv_id"]:
                 raise ValueError("Cell arxiv_id must match the exact prepared paper version and order.")
             text = text_value(cell["text"], "cell text", 1500, allow_empty=True)
@@ -203,7 +209,7 @@ def export(library, comparison_id, rows, title="Paper comparison"):
                         "case, numbers and punctuation. Only whitespace and line-break hyphenation "
                         "may differ. Revise the evidence and export again."
                     )
-                citation = f"[p. {page}]({paper['source_url']}#page={page})"
+                citation = page_reference(paper, page)["citation"]
                 citations[page] = citation
                 appendix.extend([f"- **{table_text(criterion)} — {identifier}**, {citation}: {table_text(quote)}", ""])
             rendered.append(cited_cell(text, citations))
@@ -212,7 +218,7 @@ def export(library, comparison_id, rows, title="Paper comparison"):
     lines.extend(["## Sources and extraction limitations", ""])
     for paper in papers:
         identifier = paper["arxiv_id"]
-        lines.extend([f"- [{identifier}]({paper['source_url']}): {paper['page_count']} PDF pages. "
+        lines.extend([f"- {markdown_link(identifier, paper['source_url'])}: {paper['page_count']} PDF pages. "
                       f"Source SHA-256: `{paper['source_hash']}`. "
                       f"{table_text(paper['limitations'])}",
                       f"  Low-text pages: {', '.join(map(str, paper['low_text_pages'])) or 'none flagged'}.", ""])
